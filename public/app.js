@@ -100,7 +100,7 @@ async function atualizar() {
       base = b; baseImp = imp; aplicarDados(base, l); versao = chave;
     }
     $('status').className = 'msg';
-    $('status').textContent = (v.importacao ? `Planilha: ${new Date(v.importacao.em).toLocaleString('pt-BR')} (${v.importacao.total} vouchers)` : 'Nenhuma planilha importada.') + ` · Verificado às ${new Date().toLocaleTimeString('pt-BR')}`;
+    $('status').textContent = (v.importacao ? `Última importação: ${new Date(v.importacao.em).toLocaleString('pt-BR')} (${v.importacao.total} linhas)` : 'Nenhuma planilha importada.') + (v.semVoucher ? ` · ${v.semVoucher} entradas sem voucher na base (ver Excel)` : '') + ` · Verificado às ${new Date().toLocaleTimeString('pt-BR')}`;
   } catch (x) { if (n === seq) { $('status').className = 'msg falha'; $('status').textContent = 'Painel desatualizado: sem conexão.'; } }
   if (n === seq && perfil && !$('painel').hidden) timer = setTimeout(atualizar, 3000);
 }
@@ -109,7 +109,12 @@ $('arquivo').onchange = async () => {
   const f = $('arquivo').files[0]; if (!f) return;
   const m = $('msgImp'); m.className = 'msg'; m.textContent = 'Importando…';
   try { const r = await api('api/importar', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: f });
-    m.textContent = `${r.total} vouchers importados.` + (r.ausentes ? ` Atenção: ${r.ausentes} da base anterior não vieram nesta planilha (foram mantidos como estavam).` : ''); atualizar(); }
+    m.textContent = r.tipo === 'entradas'
+      ? `${r.total} entradas importadas. ${r.atualizados} vouchers passaram para Utilizado.` +
+        (r.semVoucher ? ` Atenção: ${r.semVoucher} entradas não têm voucher correspondente na base.` : '') +
+        (r.cancelados ? ` ${r.cancelados} entradas apontam para voucher cancelado (mantido cancelado).` : '') +
+        (r.ignoradas ? ` ${r.ignoradas} não concluídas foram ignoradas.` : '')
+      : `${r.total} vouchers importados.` + (r.ausentes ? ` Atenção: ${r.ausentes} da base anterior não vieram nesta planilha (foram mantidos como estavam).` : ''); atualizar(); }
   catch (x) { m.className = 'msg falha'; m.textContent = x.message; }
   $('arquivo').value = '';
 };

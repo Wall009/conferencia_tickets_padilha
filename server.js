@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const path = require('path');
 const ExcelJS = require('exceljs');
 const { Pool } = require('pg');
-const { norm, classificar, lerPlanilha } = require('./lib');
+const { norm, classificar, lerPlanilha, lerEntradas, ehRelatorioEntradas } = require('./lib');
 
 const { DATABASE_URL, SESSION_SECRET, SENHA_OPERADOR, SENHA_VISUALIZADOR, PORT = 3000 } = process.env;
 if (!DATABASE_URL || !SESSION_SECRET || SESSION_SECRET.length < 32) throw new Error('Defina DATABASE_URL e SESSION_SECRET (32+ caracteres).');
@@ -12,6 +12,14 @@ if (!SENHA_OPERADOR || !SENHA_VISUALIZADOR || SENHA_OPERADOR === SENHA_VISUALIZA
 
 const db = new Pool({ connectionString: DATABASE_URL });
 const app = express();
+
+// liga a entrada ao voucher somente quando existe exatamente um voucher correspondente
+const MESMO = (v, e) => `${v}.pedido=${e}.pedido AND ${v}.viagem=${e}.viagem AND ${v}.residuo=${e}.residuo AND ${v}.cliente=${e}.cliente`;
+const SEM_VOUCHER = `SELECT * FROM entradas e WHERE e.situacao='Concluída' AND (SELECT count(*) FROM vouchers v WHERE ${MESMO('v', 'e')}) <> 1`;
+// roda após qualquer importação, então a ordem das planilhas não importa. Nunca reativa cancelado.
+const APLICAR = `UPDATE vouchers v SET situacao='Utilizado', detalhe=e.detalhe, usado_em=e.usado_em FROM entradas e
+  WHERE e.situacao='Concluída' AND ${MESMO('v', 'e')} AND v.situacao NOT IN ('Utilizado','Cancelado')
+  AND (SELECT count(*) FROM vouchers x WHERE ${MESMO('x', 'e')}) = 1`;
 app.set('trust proxy', 1);
 app.use((req, res, next) => {
   res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer',
@@ -60,16 +68,34 @@ app.post('/api/sair', (_, res) => res.clearCookie('s').json({ ok: true }));
 app.get('/api/eu', todos, (req, res) => res.json({ perfil: req.perfil }));
 
 app.post('/api/importar', operador, express.raw({ type: 'application/octet-stream', limit: '15mb' }), rota(async (req, res) => {
-  let linhas;
+  let linhas, entradas = false;
   try {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(req.body);
-    linhas = lerPlanilha(wb);
-  } catch (e) { return res.status(400).json({ erro: /Planilha|Colunas|voucher/.test(e.message) ? e.message : 'Arquivo .xlsx inválido.' }); }
+    entradas = ehRelatorioEntradas(wb);
+    linhas = entradas ? lerEntradas(wb) : lerPlanilha(wb);
+  } catch (e) { return res.status(400).json({ erro: /Planilha|Colunas|voucher|entrada/.test(e.message) ? e.message : 'Arquivo .xlsx inválido.' }); }
   const c = await db.connect();
   try {
     await c.query('BEGIN');
     await c.query('LOCK TABLE vouchers IN SHARE ROW EXCLUSIVE MODE');
+    if (entradas) {
+      await c.query(`INSERT INTO entradas (uuid,pedido,viagem,cliente,residuo,situacao,placa,detalhe,usado_em)
+        SELECT uuid,pedido,viagem,cliente,residuo,situacao,placa,detalhe,usado_em FROM jsonb_to_recordset($1::jsonb)
+        AS x(uuid text,pedido int,viagem int,cliente text,residuo text,situacao text,placa text,detalhe text,usado_em date)
+        ON CONFLICT (uuid) DO UPDATE SET pedido=excluded.pedido,viagem=excluded.viagem,cliente=excluded.cliente,residuo=excluded.residuo,
+        situacao=excluded.situacao,placa=excluded.placa,detalhe=excluded.detalhe,usado_em=excluded.usado_em`, [JSON.stringify(linhas)]);
+      const atualizados = (await c.query(APLICAR)).rowCount;
+      const arquivo = [JSON.stringify(linhas.map(l => l.uuid))];
+      const doArquivo = 'e.uuid IN (SELECT jsonb_array_elements_text($1::jsonb))';
+      const semVoucher = (await c.query(`SELECT count(*)::int n FROM (${SEM_VOUCHER} AND ${doArquivo}) s`, arquivo)).rows[0].n;
+      const cancelados = (await c.query(`SELECT count(*)::int n FROM entradas e JOIN vouchers v ON ${MESMO('v', 'e')}
+        WHERE v.situacao='Cancelado' AND e.situacao='Concluída' AND ${doArquivo}`, arquivo)).rows[0].n;
+      const ignoradas = linhas.filter(l => l.situacao !== 'Concluída').length;
+      await c.query('INSERT INTO importacoes (total) VALUES ($1)', [linhas.length]);
+      await c.query('COMMIT');
+      return res.json({ tipo: 'entradas', total: linhas.length, atualizados, semVoucher, cancelados, ignoradas });
+    }
     await c.query('UPDATE vouchers SET na_ultima = false');
     await c.query(`INSERT INTO vouchers (codigo,pedido,viagem,cliente,residuo,situacao,detalhe,usado_em,na_ultima)
       SELECT codigo,pedido,viagem,cliente,residuo,situacao,detalhe,usado_em,true FROM jsonb_to_recordset($1::jsonb)
@@ -77,6 +103,7 @@ app.post('/api/importar', operador, express.raw({ type: 'application/octet-strea
       ON CONFLICT (codigo) DO UPDATE SET pedido=excluded.pedido,viagem=excluded.viagem,cliente=excluded.cliente,
       residuo=excluded.residuo,situacao=excluded.situacao,detalhe=excluded.detalhe,usado_em=excluded.usado_em,na_ultima=true`,
       [JSON.stringify(linhas)]);
+    await c.query(APLICAR);
     const ausentes = (await c.query('SELECT count(*)::int n FROM vouchers WHERE NOT na_ultima')).rows[0].n;
     await c.query('INSERT INTO importacoes (total) VALUES ($1)', [linhas.length]);
     await c.query('COMMIT');
@@ -94,7 +121,7 @@ const item = r => ({ codigo: mascara(r.codigo || r.cod_v), cliente: r.cliente, p
 app.post('/api/bipar', operador, rota(async (req, res) => {
   const codigo = norm(req.body?.texto);
   if (!/^[A-Z0-9]{20}$/.test(codigo)) return res.status(400).json({ erro: 'Este QR não é um voucher.' });
-  if (!(await db.query('SELECT 1 FROM importacoes LIMIT 1')).rowCount) return res.status(409).json({ erro: 'Importe a planilha antes de bipar.' });
+  if (!(await db.query('SELECT 1 FROM vouchers LIMIT 1')).rowCount) return res.status(409).json({ erro: 'Importe a planilha de vouchers (com códigos) antes de bipar.' });
   // atômico: xmax = 0 indica inserção nova; senão o ticket já havia sido lido
   const l = (await db.query(`INSERT INTO leituras (codigo) VALUES ($1)
     ON CONFLICT (codigo) DO UPDATE SET repeticoes = leituras.repeticoes + 1
@@ -139,7 +166,8 @@ const SIGLA = { Utilizado: 'U', 'Disponível': 'D', Cancelado: 'C' };
 app.get('/api/versao', todos, rota(async (req, res) => {
   const imp = (await db.query('SELECT id, em, total FROM importacoes ORDER BY id DESC LIMIT 1')).rows[0] || null;
   const l = (await db.query('SELECT count(*)::int n, COALESCE(sum(repeticoes),0)::int r FROM leituras')).rows[0];
-  res.json({ importacao: imp, leituras: l.n, repeticoes: l.r });
+  const s = (await db.query(`SELECT count(*)::int n FROM (${SEM_VOUCHER}) s`)).rows[0].n;
+  res.json({ importacao: imp, leituras: l.n, repeticoes: l.r, semVoucher: s });
 }));
 
 // [pedido, viagem, cliente, resíduo, código mascarado, situação, uso, placa, observação, id]
@@ -179,6 +207,9 @@ app.get('/api/exportar', operador, rota(async (req, res) => {
   aba('Conferidos', cab, p.ok.map(r => lin(r, ROTULO.OK)));
   aba('Pendentes', cab, p.pendentes.map(r => lin(r, 'Pendente de retorno')));
   aba('Divergencias', cab, p.div.map(r => lin(r, ROTULO[classificar(r.cod_v ? r : null)])));
+  const orfas = (await db.query(`SELECT *, to_char(usado_em,'YYYY-MM-DD') dia FROM (${SEM_VOUCHER}) s ORDER BY pedido, viagem`)).rows
+    .filter(e => (!desde || e.dia >= desde) && (!ate || e.dia <= ate));
+  aba('Entradas sem voucher', ['Cliente', 'Pedido', 'Viagem', 'Resíduo', 'Detalhe'], orfas.map(e => [e.cliente, e.pedido, e.viagem, e.residuo, e.detalhe]));
   aba('Filtro', ['Uso desde', 'Uso até', 'Observação'], [[desde || 'tudo', ate || 'tudo', 'Divergências incluem todas as datas']]);
   res.attachment('conferencia-tickets.xlsx');
   await wb.xlsx.write(res); res.end();
@@ -188,6 +219,10 @@ app.use((e, req, res, next) => { console.error(e.message); res.status(e.status |
 
 db.query(`CREATE TABLE IF NOT EXISTS vouchers (codigo text PRIMARY KEY, pedido int NOT NULL, viagem int NOT NULL, cliente text NOT NULL,
     residuo text, situacao text, detalhe text, usado_em date, na_ultima boolean NOT NULL DEFAULT true);
+  CREATE TABLE IF NOT EXISTS entradas (uuid text PRIMARY KEY, pedido int NOT NULL, viagem int NOT NULL, cliente text NOT NULL,
+    residuo text, situacao text, placa text, detalhe text, usado_em date);
+  CREATE INDEX IF NOT EXISTS entradas_chave ON entradas (pedido, viagem);
+  CREATE INDEX IF NOT EXISTS vouchers_chave ON vouchers (pedido, viagem);
   CREATE TABLE IF NOT EXISTS leituras (codigo text PRIMARY KEY, lido_em timestamptz NOT NULL DEFAULT now(), repeticoes int NOT NULL DEFAULT 0);
   CREATE TABLE IF NOT EXISTS importacoes (id serial PRIMARY KEY, em timestamptz NOT NULL DEFAULT now(), total int NOT NULL);`)
   .then(() => app.listen(PORT, () => console.log('No ar na porta ' + PORT)))

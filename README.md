@@ -28,3 +28,8 @@ Não há usuário, só senha: a senha define o perfil. Mantenha **uma única ins
 - iPhone: abra no Safari > Compartilhar > Adicionar à Tela de Início.
 - Android: abra no Chrome > menu ⋮ > Instalar app (ou Adicionar à tela inicial).
 - O app precisa de internet; não há leitura offline.
+
+## Relatório de entradas do aterro
+- É reconhecido automaticamente. Não tem código de voucher: liga por pedido, viagem, resíduo e empresa, e marca como Utilizado.
+- Não cria vouchers. Entradas sem correspondência ficam guardadas e são ligadas quando a planilha com os códigos for importada.
+- Vouchers cancelados não são reativados. A aba "Entradas sem voucher" do Excel lista as pendências (filtro por data).

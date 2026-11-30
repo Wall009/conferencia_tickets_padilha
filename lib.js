@@ -63,4 +63,36 @@ function lerPlanilha(wb) {
   if (!linhas.length) throw new Error('Nenhum voucher encontrado.');
   return linhas;
 }
-module.exports = { norm, classificar, lerPlanilha };
+const ehRelatorioEntradas = wb => {
+  const cab = [];
+  wb.worksheets[0]?.getRow(1).eachCell(c => cab.push(texto(c)));
+  return cab.includes('Voucher (pedido · viagem)') && cab.includes('Data/hora (Brasília)');
+};
+
+// Relatório de entradas do aterro: não tem o código do voucher, só pedido e viagem
+function lerEntradas(wb) {
+  const ws = wb.worksheets[0], col = {};
+  ws.getRow(1).eachCell((c, i) => { col[texto(c)] = i; });
+  const req = ['Data/hora (Brasília)', 'Placa', 'Empresa', 'Tipo de resíduo', 'Situação', 'Voucher (pedido · viagem)', 'UUID da entrada'];
+  const falta = req.filter(n => !col[n]);
+  if (falta.length) throw new Error('Colunas ausentes: ' + falta.join(', '));
+  const linhas = [], vistos = new Set(), erros = [];
+  ws.eachRow((row, n) => {
+    if (n === 1) return;
+    const g = k => texto(row.getCell(col[k]));
+    if (req.every(k => !g(k))) return;
+    const m = /^PED-(\d+)\s*·\s*viagem\s+(\d+)\s*\/\s*\d+$/i.exec(g('Voucher (pedido · viagem)'));
+    const quando = dataHora(row.getCell(col['Data/hora (Brasília)']).value);
+    const uuid = g('UUID da entrada').toLowerCase();
+    if (!m || !quando || !uuid) return erros.push(`linha ${n}: voucher, data ou UUID inválido`);
+    if (vistos.has(uuid)) return erros.push(`linha ${n}: entrada repetida`);
+    vistos.add(uuid);
+    const detalhe = `Utilizado em ${quando} | Placa: ${g('Placa')}`;
+    linhas.push({ uuid, pedido: +m[1], viagem: +m[2], cliente: g('Empresa'), residuo: g('Tipo de resíduo'),
+      situacao: g('Situação'), placa: g('Placa'), detalhe, usado_em: dataUso(detalhe) });
+  });
+  if (erros.length) throw new Error('Planilha não importada. ' + erros.slice(0, 5).join('; '));
+  if (!linhas.length) throw new Error('Nenhuma entrada encontrada.');
+  return linhas;
+}
+module.exports = { norm, classificar, lerPlanilha, lerEntradas, ehRelatorioEntradas };
