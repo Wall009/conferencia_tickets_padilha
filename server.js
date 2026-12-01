@@ -181,6 +181,14 @@ app.get('/api/dados', todos, rota(async (req, res) => {
   }));
 }));
 
+app.get('/api/sem-voucher', todos, rota(async (req, res) => {
+  const q = await db.query(`SELECT pedido, viagem, cliente, residuo, placa, to_char(usado_em,'YYYY-MM-DD') dia, detalhe
+    FROM (${SEM_VOUCHER}) s ORDER BY pedido, residuo, viagem`);
+  // mesmo formato das linhas do painel, para reaproveitar os filtros
+  res.json(q.rows.map(r => [r.pedido, r.viagem, r.cliente, r.residuo || '', '', 'U',
+    `${r.dia} ${/ (\d{2}:\d{2}) \|/.exec(r.detalhe)?.[1] || ''}`, r.placa || '']));
+}));
+
 app.get('/api/leituras', todos, rota(async (req, res) => {
   const q = await db.query(`SELECT l.codigo, l.lido_em, ${SEL} FROM leituras l LEFT JOIN vouchers v USING (codigo) ORDER BY l.lido_em DESC`);
   res.json(q.rows.map(r => ({ id: ident(r.codigo), codigo: mascara(r.codigo), lido_em: r.lido_em, resultado: classificar(r.cod_v ? r : null) })));

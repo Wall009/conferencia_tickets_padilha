@@ -49,6 +49,7 @@
   <button class="tab on" data-t="cli">Por cliente</button>
   <button class="tab" data-t="ped">Todos os pedidos</button>
   <button class="tab" data-t="div" id="tabDiv">Divergências</button>
+  <button class="tab" data-t="sem" id="tabSem">Sem voucher</button>
 </div>
 <div id="v-cli" class="main">
   <div class="panel">
@@ -63,6 +64,7 @@
     <div id="ptable"></div>
   </div>
 </div>
+<div id="v-sem" class="full" style="display:none"><div class="panel" style="overflow:auto"><div class="ph">Entradas do relatório sem voucher correspondente na base. Não contam como conferidas. Os filtros acima valem aqui, exceto o de Conferência.<input id="q3" placeholder="Buscar por cliente, pedido ou placa…"></div><div id="stable"></div></div></div>
 <div id="v-div" class="full" style="display:none"><div class="panel" style="overflow:auto"><div class="ph">Mostra todas as datas, sem aplicar os filtros acima.</div><div id="dtable"></div></div></div>
 </section></div>
 <script src="jsqr.js"></script><script src="painel.js"></script><script src="app.js"></script>

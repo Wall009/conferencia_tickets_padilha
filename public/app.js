@@ -96,11 +96,12 @@ async function atualizar() {
       const imp = v.importacao?.id ?? 0;
       const b = !base || imp !== baseImp ? await api('api/dados') : base;
       const l = await api('api/leituras');
+      const s = await api('api/sem-voucher');
       if (n !== seq || !perfil) return;
-      base = b; baseImp = imp; aplicarDados(base, l); versao = chave;
+      base = b; baseImp = imp; aplicarDados(base, l, s); versao = chave;
     }
     $('status').className = 'msg';
-    $('status').textContent = (v.importacao ? `Última importação: ${new Date(v.importacao.em).toLocaleString('pt-BR')} (${v.importacao.total} linhas)` : 'Nenhuma planilha importada.') + (v.semVoucher ? ` · ${v.semVoucher} entradas sem voucher na base (ver Excel)` : '') + ` · Verificado às ${new Date().toLocaleTimeString('pt-BR')}`;
+    $('status').textContent = (v.importacao ? `Última importação: ${new Date(v.importacao.em).toLocaleString('pt-BR')} (${v.importacao.total} linhas)` : 'Nenhuma planilha importada.') + (v.semVoucher ? ` · ${v.semVoucher} entradas sem voucher na base (ver aba Sem voucher)` : '') + ` · Verificado às ${new Date().toLocaleTimeString('pt-BR')}`;
   } catch (x) { if (n === seq) { $('status').className = 'msg falha'; $('status').textContent = 'Painel desatualizado: sem conexão.'; } }
   if (n === seq && perfil && !$('painel').hidden) timer = setTimeout(atualizar, 3000);
 }

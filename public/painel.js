@@ -40,7 +40,20 @@ function filtered(skip){return rows.filter(function(r){return pass(r,skip)})}
 function group(rs,k){var m={};rs.forEach(function(r){(m[r[k]]=m[r[k]]||[]).push(r)});return m}
 
 
-var conf=null,divs=[];
+var conf=null,divs=[],semV=[];
+function renderSem(){
+  var c=conf;conf=null;var f=semV.filter(function(r){return pass(r)});conf=c;
+  // o filtro por situação (Disponíveis/Cancelados) não se aplica: toda entrada é uma utilização
+  var q=document.getElementById('q3').value.trim().toLowerCase();
+  if(q)f=f.filter(function(r){return r[2].toLowerCase().indexOf(q)>-1||String(r[0])===q||r[7].toLowerCase().indexOf(q)>-1});
+  document.getElementById('tabSem').textContent='Sem voucher ('+(f.length===semV.length?fmt(f.length):fmt(f.length)+' de '+fmt(semV.length))+')';
+  var h=f.length?'<table><thead><tr><th>Pedido</th><th>Viagem</th><th>Cliente</th><th>Resíduo</th><th>Entrada em</th><th>Placa</th></tr></thead><tbody>'+f.slice(0,500).map(function(r){
+    return '<tr><td><b>'+r[0]+'</b></td><td>'+r[1]+'</td><td class="w">'+esc(r[2])+'</td><td>'+esc(r[3])+'</td><td>'+esc(fdt(r[6]))+'</td><td>'+esc(r[7])+'</td></tr>'}).join('')+'</tbody></table>':
+    '<div class="empty">'+(semV.length?'Nenhuma entrada sem voucher com esses filtros.':'Nenhuma entrada sem voucher.')+'</div>';
+  if(f.length>500)h+='<div class="more">Mostrando as primeiras 500 de '+fmt(f.length)+'. Use os filtros ou a busca.</div>';
+  document.getElementById('stable').innerHTML=h;
+}
+document.getElementById('q3').oninput=renderSem;
 function lida(r){return !!r[9]}
 function pend(r){return r[5]==='U'&&!lida(r)}
 function confOk(r){return r[5]==='U'&&lida(r)}
@@ -63,7 +76,7 @@ document.querySelectorAll('[data-pre]').forEach(function(el){el.onclick=function
 }});
 document.getElementById('clear').onclick=function(){pedf={};document.getElementById('ped').value='';hours={};days={};resf={};plate=null;stFilter=null;conf=null;dFrom=dTo=tFrom=tTo='';['d1','d2','t1','t2'].forEach(function(i){document.getElementById(i).value=''});renderAll()};
 
-function renderAll(){renderFilters();renderKpis();renderCharts();renderList();renderDetail();renderOrders();}
+function renderAll(){renderFilters();renderKpis();renderCharts();renderList();renderDetail();renderOrders();renderSem();}
 
 function renderFilters(){
   // selects refletem faixa contínua
@@ -241,6 +254,7 @@ function setTab(t){
   document.getElementById('v-cli').style.display=t==='cli'?'':'none';
   document.getElementById('v-ped').style.display=t==='ped'?'':'none';
   document.getElementById('v-div').style.display=t==='div'?'':'none';
+  document.getElementById('v-sem').style.display=t==='sem'?'':'none';
 }
 document.querySelectorAll('.tab').forEach(function(b){b.onclick=function(){setTab(b.getAttribute('data-t'))}});
 document.getElementById('q').oninput=renderList;
@@ -264,7 +278,8 @@ function iniciarFiltros(){
 iniciarFiltros();
 
 // recebe a base e as leituras do servidor e redesenha sem perder filtros nem a rolagem
-function aplicarDados(base,leituras){
+function aplicarDados(base,leituras,sem){
+  semV=sem;
   var porId={};leituras.forEach(function(l){porId[l.id]=l});
   var achou={};
   base.forEach(function(v){var l=porId[v[9]];var r_=v.slice(0,9);r_[9]=l?l.lido_em:'';achou[v[9]]=r_});
